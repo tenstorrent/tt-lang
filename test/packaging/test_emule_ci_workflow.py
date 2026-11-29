@@ -283,10 +283,10 @@ def test_revoke_sends_the_token_only_through_standard_input(tmp_path):
     )
 
 
-STATELESS_APP_TOKEN = (
-    "ghs_eyJhbGciOiJSUzI1NiJ9.eyJUT0tFTl9TRU5USU5FTCI6MX0."
-    "TOKEN_SENTINEL-c2lnbmF0dXJl_eA"
-)
+# Shaped like GitHub's stateless App token: ghs_, then parts with dots and
+# dashes. Joined at run time so that secret scanners do not take this made-up
+# value for a real token.
+STATELESS_APP_TOKEN = "_".join(("ghs", "header.TOKEN_SENTINEL.signature-part"))
 
 
 @pytest.mark.parametrize(
