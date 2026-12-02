@@ -283,6 +283,12 @@ def test_revoke_sends_the_token_only_through_standard_input(tmp_path):
     )
 
 
+# Shaped like GitHub's stateless App token: ghs_, then parts with dots and
+# dashes. Joined at run time so that secret scanners do not take this made-up
+# value for a real token.
+STATELESS_APP_TOKEN = "_".join(("ghs", "header.TOKEN_SENTINEL.signature-part"))
+
+
 @pytest.mark.parametrize(
     "overrides,allowed",
     [
@@ -291,6 +297,11 @@ def test_revoke_sends_the_token_only_through_standard_input(tmp_path):
         ({"SOURCE_READ_TOKEN": "github_pat_TOKEN_SENTINEL\n"}, False),
         ({"SOURCE_READ_TOKEN": "ghs_TOKEN_SENTINEL"}, True),
         ({"SOURCE_READ_TOKEN": "ghs_TOKEN_SENTINEL\n"}, False),
+        # GitHub's stateless App token: a ghs_-prefixed JWT, with dots and dashes.
+        ({"SOURCE_READ_TOKEN": STATELESS_APP_TOKEN}, True),
+        ({"SOURCE_READ_TOKEN": STATELESS_APP_TOKEN + "\n"}, False),
+        ({"SOURCE_READ_TOKEN": STATELESS_APP_TOKEN.replace(".", " ", 1)}, False),
+        ({"SOURCE_READ_TOKEN": "github_pat_TOKEN_SENTINEL.part"}, False),
         ({"SOURCE_READ_TOKEN": "ghp_TOKEN_SENTINEL"}, False),
         ({"SOURCE_READ_TOKEN": "gho_TOKEN_SENTINEL"}, False),
         ({"SOURCE_READ_TOKEN": "token github_pat_TOKEN_SENTINEL"}, False),
