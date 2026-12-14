@@ -2,7 +2,7 @@
 
 <h1>
 
-[Hardware](https://tenstorrent.com/cards/) | [Documentation](https://docs.tenstorrent.com/tt-lang/) | [Discord](https://discord.gg/tenstorrent) | [Join Us](https://job-boards.greenhouse.io/tenstorrent?gh_src=22e462047us) | [Issues](https://github.com/tenstorrent/tt-lang/issues)
+[Hardware](https://tenstorrent.com/cards/) | [Documentation](https://docs.tenstorrent.com/tt-lang/) | [Discord](https://discord.gg/tenstorrent) | [Join Us](https://tenstorrent.com/en/careers) | [Issues](https://github.com/tenstorrent/tt-lang/issues)
 
 </h1>
 
