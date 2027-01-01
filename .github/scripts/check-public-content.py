@@ -170,9 +170,11 @@ def check_push(signatures: dict[int, frozenset[str]]) -> None:
     if not ref_exists(source_ref):
         raise CheckFailure(f"cannot resolve pushed source ref {source_ref}")
 
-    commit_messages = run_git(
-        ["log", "--format=%B%x00", f"{source_ref}..{target_ref}"]
-    ).stdout
+    # After a rebase, source..target also holds the commits the base gained since.
+    # Those are already public, so scan only what this push adds to the base.
+    pushed_commits = [f"{source_ref}..{target_ref}", f"^{resolve_diff_base()}"]
+
+    commit_messages = run_git(["log", "--format=%B%x00", *pushed_commits]).stdout
     check_content("pushed commit-message data", commit_messages, signatures)
 
     commit_patches = run_git(
@@ -183,7 +185,7 @@ def check_push(signatures: dict[int, frozenset[str]]) -> None:
             "--diff-merges=separate",
             "--no-ext-diff",
             "--no-color",
-            f"{source_ref}..{target_ref}",
+            *pushed_commits,
         ]
     ).stdout
     check_content("pushed commit-patch data", commit_patches, signatures)
