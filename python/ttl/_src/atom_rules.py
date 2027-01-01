@@ -272,32 +272,66 @@ def setup_assign_target(stmt: ast.stmt) -> Optional[str]:
     return None
 
 
-def collect_assignment_targets(target: ast.expr, names: Set[str]) -> None:
-    """Collect the names an assignment target binds, tuple targets included."""
-    if isinstance(target, ast.Name):
-        names.add(target.id)
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+class _BodyBindingCollector(ast.NodeVisitor):
+    """Collects the names an operation body binds in its own scope.
+
+    Nested functions, classes, and lambdas are scopes of their own. So are
+    comprehensions, except that ``:=`` inside one binds in the body.
+    """
+
+    def __init__(self) -> None:
+        self.names: Set[str] = set()
+
+    def visit(self, node: ast.AST) -> None:
+        if isinstance(node, _COMPREHENSIONS):
+            self.names.update(
+                child.target.id
+                for child in ast.walk(node)
+                if isinstance(child, ast.NamedExpr)
+            )
+            return
+        super().visit(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, ast.Store):
+            self.names.add(node.id)
+
+    def visit_alias(self, node: ast.alias) -> None:
+        # ``import a.b`` binds ``a``.
+        self.names.add(node.asname or node.name.split(".")[0])
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if node.name is not None:
+            self.names.add(node.name)
+        self.generic_visit(node)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         return
-    if isinstance(target, (ast.Tuple, ast.List)):
-        for element in target.elts:
-            collect_assignment_targets(element, names)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        return
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        return
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        return
 
 
 def non_resource_assignment_names(fn_def: ast.FunctionDef) -> Set[str]:
-    """Names the body assigns itself, excluding the lifted construction.
+    """Names the body binds itself, excluding the lifted construction.
 
     These exist only where the body runs, so a lifted construction cannot read
     them.
     """
-    names: Set[str] = set()
+    collector = _BodyBindingCollector()
     for statement in fn_def.body:
-        if setup_assign_target(statement) is not None:
-            continue
-        if isinstance(statement, ast.Assign):
-            for target in statement.targets:
-                collect_assignment_targets(target, names)
-        elif isinstance(statement, ast.AnnAssign):
-            collect_assignment_targets(statement.target, names)
-    return names
+        if setup_assign_target(statement) is None:
+            collector.visit(statement)
+    return collector.names
 
 
 def loaded_names_in(node: ast.AST) -> Set[str]:
@@ -307,6 +341,32 @@ def loaded_names_in(node: ast.AST) -> Set[str]:
         for child in ast.walk(node)
         if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load)
     }
+
+
+def enclosing_names_read_in(node: ast.AST) -> Set[str]:
+    """Names ``node`` reads from the scope it is written in.
+
+    Unlike ``loaded_names_in``, this leaves out the targets of a comprehension and
+    the parameters of a lambda, which those read from their own scope.
+    """
+    if isinstance(node, ast.Name):
+        return {node.id} if isinstance(node.ctx, ast.Load) else set()
+    names: Set[str] = set()
+    for child in ast.iter_child_nodes(node):
+        names |= enclosing_names_read_in(child)
+    if isinstance(node, _COMPREHENSIONS):
+        for generator in node.generators:
+            names -= {
+                target.id
+                for target in ast.walk(generator.target)
+                if isinstance(target, ast.Name) and isinstance(target.ctx, ast.Store)
+            }
+        # The first source is evaluated before the comprehension's scope exists.
+        names |= enclosing_names_read_in(node.generators[0].iter)
+    elif isinstance(node, ast.Lambda):
+        names -= {arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)}
+        names |= enclosing_names_read_in(node.args)
+    return names
 
 
 @dataclass(frozen=True)
@@ -337,7 +397,7 @@ def find_local_dependency(fn_def: ast.FunctionDef) -> Optional[LocalDependency]:
         target = setup_assign_target(statement)
         if target is None:
             continue
-        dependencies = loaded_names_in(statement) & local_values
+        dependencies = enclosing_names_read_in(statement) & local_values
         if dependencies:
             return LocalDependency(statement, target, tuple(sorted(dependencies)))
     return None
