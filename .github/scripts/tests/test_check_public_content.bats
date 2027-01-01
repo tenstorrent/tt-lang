@@ -217,6 +217,49 @@ run_check() {
     assert_output --partial "pushed commit-message data contains restricted public content"
 }
 
+# Advance main past the pushed branch with a commit that contains restricted
+# content, then rebase the branch onto it. OLD_HEAD is the remote branch head
+# before the rebase, which is what pre-commit passes as the source ref.
+rebase_onto_restricted_main() {
+    main_branch=$(git -C "$TEST_REPO" symbolic-ref --short HEAD)
+    git -C "$TEST_REPO" switch -q -c feature/row-fusion
+    printf '%s\n' "ordinary change" > "$TEST_REPO/change.txt"
+    commit_all "$TEST_REPO" "$1"
+    OLD_HEAD=$(git -C "$TEST_REPO" rev-parse HEAD)
+
+    git -C "$TEST_REPO" switch -q "$main_branch"
+    printf '%s\n' "$RESTRICTED_TEXT" > "$TEST_REPO/merged.txt"
+    commit_all "$TEST_REPO" "merge $RESTRICTED_TEXT"
+    git -C "$TEST_REPO" update-ref refs/remotes/origin/main HEAD
+
+    git -C "$TEST_REPO" switch -q feature/row-fusion
+    git -C "$TEST_REPO" rebase -q "$main_branch"
+    NEW_HEAD=$(git -C "$TEST_REPO" rev-parse HEAD)
+}
+
+@test "accepts a clean branch rebased onto merged restricted content" {
+    rebase_onto_restricted_main "ordinary change"
+
+    run_check env PRE_COMMIT_FROM_REF="$OLD_HEAD" PRE_COMMIT_TO_REF="$NEW_HEAD" \
+        PRE_COMMIT_LOCAL_BRANCH=refs/heads/feature/row-fusion \
+        PRE_COMMIT_REMOTE_BRANCH=refs/heads/feature/row-fusion \
+        bash -c 'cd "$1" && exec "$2" push' _ "$TEST_REPO" "$CHECK_SCRIPT"
+
+    assert_success
+}
+
+@test "rejects a rebased branch whose own commit has restricted content" {
+    rebase_onto_restricted_main "mention $RESTRICTED_TEXT"
+
+    run_check env PRE_COMMIT_FROM_REF="$OLD_HEAD" PRE_COMMIT_TO_REF="$NEW_HEAD" \
+        PRE_COMMIT_LOCAL_BRANCH=refs/heads/feature/row-fusion \
+        PRE_COMMIT_REMOTE_BRANCH=refs/heads/feature/row-fusion \
+        bash -c 'cd "$1" && exec "$2" push' _ "$TEST_REPO" "$CHECK_SCRIPT"
+
+    assert_failure
+    assert_output --partial "pushed commit-message data contains restricted public content"
+}
+
 @test "permits deletion of a restricted remote branch" {
     zero_ref=0000000000000000000000000000000000000000
 
