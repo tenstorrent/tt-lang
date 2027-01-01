@@ -839,6 +839,90 @@ def test_construction_reading_a_body_local_value_is_rejected(
     assert "computes for itself" in reason, f"unexpected reason:\n{reason}"
 
 
+def _setup_rejection_reason_for(*statements: str) -> Optional[str]:
+    """The setup guard's complaint about a body made of ``statements``."""
+    source = "def body(a, out):\n" + textwrap.indent("\n".join(statements), "    ")
+    fn_def = ast.parse(source).body[0]
+    assert isinstance(fn_def, ast.FunctionDef)
+    try:
+        _reject_unsupported_setup(fn_def)
+    except ValueError as error:
+        return str(error)
+    return None
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        "for depth in range(2):\n    pass",
+        "for _, (depth, *_) in []:\n    pass",
+        "with open(a) as depth:\n    pass",
+        "if (depth := 2):\n    pass",
+        "sizes = [(depth := size) for size in range(2)]",
+        "import math as depth",
+        "import depth.submodule",
+        "from math import pi as depth",
+        "try:\n    pass\nexcept ValueError as depth:\n    pass",
+        "for _ in range(2):\n    depth = 2",
+    ],
+    ids=[
+        "for",
+        "for_unpacked",
+        "with",
+        "walrus",
+        "walrus_in_comprehension",
+        "import_as",
+        "import_package",
+        "from_import",
+        "except",
+        "assignment_in_loop",
+    ],
+)
+def test_every_binding_form_makes_a_body_local_value(binding: str) -> None:
+    """A construction cannot read a name however the body came to bind it."""
+    reason = _setup_rejection_reason_for(
+        binding,
+        "dfb = ttl.make_dataflow_buffer_like(a, shape=(1, 1), block_count=depth)",
+    )
+    assert reason is not None, "the construction was accepted"
+    assert "reads 'depth'" in reason, f"unexpected reason:\n{reason}"
+
+
+@pytest.mark.parametrize(
+    "statements",
+    [
+        (
+            "net = ttl.PipeNet([ttl.Pipe(src=(x, 0), dst=(x, 1)) for x in range(2)])",
+            "for x in range(2):\n    pass",
+        ),
+        (
+            "sizes = [depth for depth in range(2)]",
+            "dfb = ttl.make_dataflow_buffer_like(a, shape=(1, 1), block_count=depth)",
+        ),
+        (
+            "def receive(pipe):\n    for depth in range(2):\n        pass",
+            "dfb = ttl.make_dataflow_buffer_like(a, shape=(1, 1), block_count=depth)",
+        ),
+    ],
+    ids=["own_comprehension_target", "other_comprehension", "nested_function"],
+)
+def test_a_name_from_another_scope_is_not_a_body_local_value(
+    statements: tuple[str, ...],
+) -> None:
+    """Sharing a spelling with a name in another scope is not a dependency."""
+    assert _setup_rejection_reason_for(*statements) is None
+
+
+def test_a_comprehension_source_is_read_in_the_body_scope() -> None:
+    """``for x in range(x)`` reads the body's ``x`` before binding its own."""
+    reason = _setup_rejection_reason_for(
+        "x = 2",
+        "net = ttl.PipeNet([ttl.Pipe(src=(x, 0), dst=(x, 1)) for x in range(x)])",
+    )
+    assert reason is not None, "the construction was accepted"
+    assert "reads 'x'" in reason, f"unexpected reason:\n{reason}"
+
+
 @pytest.mark.parametrize(
     "body",
     [
