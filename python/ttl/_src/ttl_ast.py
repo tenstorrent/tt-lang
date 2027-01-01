@@ -1412,6 +1412,15 @@ class TTLGenericCompiler(TTCompilerBase):
                 "integer operands require matching widths, got "
                 f"{left_value.type} and {right_value.type}"
             )
+        operand_types = (left_value.type, right_value.type)
+        if any(isinstance(ty, FloatType) for ty in operand_types) and any(
+            isinstance(ty, (IndexType, IntegerType)) for ty in operand_types
+        ):
+            raise TypeError(
+                f"cannot mix {left_value.type} and {right_value.type} operands; "
+                "use a float literal, or ttl.read_index() to read a block "
+                "element as an index"
+            )
         return super()._coerce_binary_operands(
             left_value, right_value, left_node, right_node
         )
